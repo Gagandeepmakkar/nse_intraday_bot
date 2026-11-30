@@ -32,6 +32,16 @@ TZ = ZoneInfo("Asia/Kolkata")
 LEDGER = "swing_ledger.jsonl"
 
 
+def _time_budget(eta):
+    """Max trading days to give a swing before a TIME-STOP exit — so a position that stalls
+    far past its own expected eta (hitting neither T1 nor stop) is exited at the current price
+    to free its slot for a better call, instead of blocking the book forever. Scales with the
+    call's eta, with a floor so very-short-eta calls still get a fair run."""
+    mult = float(os.getenv("STALE_ETA_MULT", "2.5"))
+    floor = int(os.getenv("MIN_STALE_DAYS", "7"))
+    return max(round((eta or 0) * mult), floor)
+
+
 def _load():
     if not os.path.exists(LEDGER):
         return []
@@ -97,7 +107,11 @@ def _grade(e):
             return {"result": "T1", "R": win_R, "days": day_i, "on": str(d["date"].date())}
     last = float(df["close"].iloc[-1])
     unreal = round(((last - entry) / risk) if long else ((entry - last) / risk), 2)
-    return {"result": "OPEN", "R": unreal, "days": len(rows) - start, "on": str(df["date"].iloc[-1].date())}
+    days_in = len(rows) - start
+    # Time-stop: stalled past its budget without hitting T1/stop → exit at current price,
+    # realise the (usually small) R, and free the slot. Otherwise it blocks a better call.
+    result = "TIMEOUT" if days_in >= _time_budget(e.get("eta")) else "OPEN"
+    return {"result": result, "R": unreal, "days": days_in, "on": str(df["date"].iloc[-1].date())}
 
 
 def _shadow(e):
@@ -147,10 +161,32 @@ def audit():
         g = _grade(e)
         if g:
             graded.append({**e, **g})
-    closed = [g for g in graded if g["result"] in ("STOP", "T1")]
+    closed = [g for g in graded if g["result"] in ("STOP", "T1", "TIMEOUT")]
     openp = [g for g in graded if g["result"] == "OPEN"]
     pending = [g for g in graded if g["result"] == "PENDING"]
     return graded, closed, openp, pending
+
+
+def open_book():
+    """The active swing book for the extension panel: every position still OPEN, with its
+    live price and proximity to stop/target (near_target / near_sl / running). This is what
+    the user actually holds — not movers or catalyst lists. Sorted closest-to-target first."""
+    _, _, openp, _ = audit()
+    out = []
+    for o in openp:
+        ik = oi.instrument_key(o["symbol"])
+        df = swing._daily(ik, days=30) if ik else None
+        px = float(df["close"].iloc[-1]) if (df is not None and not df.empty) else o["entry"]
+        long = o["side"] == "LONG"
+        stop, t1 = o["stop"], o["t1"]
+        to_sl = (px - stop) / px * 100 if long else (stop - px) / px * 100
+        to_t1 = (t1 - px) / px * 100 if long else (px - t1) / px * 100
+        status = "near_target" if to_t1 <= 1.5 else "near_sl" if to_sl <= 1.5 else "running"
+        out.append({"symbol": o["symbol"], "side": o["side"], "entry": o["entry"], "stop": stop,
+                    "t1": t1, "price": round(px, 2), "to_sl": round(to_sl, 1),
+                    "to_t1": round(to_t1, 1), "R": o["R"], "days": o["days"], "status": status})
+    out.sort(key=lambda x: x["to_t1"])
+    return out
 
 
 def report():

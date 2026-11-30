@@ -84,6 +84,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         catch (e) { sendResponse({ picks: [], error: String(e && e.message || e) }); }
         return;
       }
+      if (msg.__mybook) {
+        try { const r = await fetch("http://127.0.0.1:8787/mybook", { cache: "no-store" }); sendResponse(r.ok ? await r.json() : { positions: [] }); }
+        catch (e) { sendResponse({ positions: [], error: String(e && e.message || e) }); }
+        return;
+      }
+      if (msg.__posAdd || msg.__posRemove) {
+        const ep = msg.__posAdd ? "add" : "remove";
+        try { const r = await fetch("http://127.0.0.1:8787/position/" + ep, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(msg.pos || {}) }); sendResponse(r.ok ? await r.json() : { ok: false }); }
+        catch (e) { sendResponse({ ok: false, error: String(e && e.message || e) }); }
+        return;
+      }
       if (msg.__status) {
         try { const r = await fetch("http://127.0.0.1:8787/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(msg.status) }); sendResponse({ ok: r.ok }); }
         catch (e) { sendResponse({ ok: false, error: String(e && e.message || e) }); }

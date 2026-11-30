@@ -23,9 +23,10 @@ LOG="cron.log"
     python watchlist.py --morning --ntfy --email || echo "watchlist morning failed"
   fi
   # SWING scan (the one brain): ranks the Nifty 500 and mails the best BUY/SELL setups,
-  # or an honest SIT-OUT. WIDE window [908,930) so a late scheduler slot still runs it;
-  # swing_scan is idempotent (skips if today's plan already written), so no double email.
-  if [ "$HM" -ge 908 ] && [ "$HM" -lt 930 ]; then
+  # or an honest SIT-OUT. WIDE window [908,1515) so a LATE laptop wake (e.g. first slot
+  # at 09:47) still runs it — swing_scan is idempotent (_already_ran_today skips once
+  # today's plan is written), so the first run of the day emails and later runs no-op.
+  if [ "$HM" -ge 908 ] && [ "$HM" -lt 1515 ]; then
     python swing_scan.py --ntfy --email || echo "swing_scan failed"
   fi
   # Pre-market briefing (~09:12): deep read on your BRIEF_SYMBOLS.

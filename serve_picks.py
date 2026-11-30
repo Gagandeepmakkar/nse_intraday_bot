@@ -7,6 +7,7 @@ most recent run from signals.db; no new dependencies (stdlib http.server).
 Run: python serve_picks.py      (or ./run.sh serve)
 """
 import json
+import os
 import sqlite3
 from datetime import datetime, timezone
 from urllib.parse import urlparse, parse_qs
@@ -15,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import analyze as analyzer
 import oi as oimod
 import swing as swingmod
+import swing_audit as swingaudit
 
 DB = "signals.db"
 PORT = 8787
@@ -24,6 +26,89 @@ _NEWS_CACHE = {}            # { "SYMBOL|YYYY-MM-DD": {sentiment, caution, headli
 
 import time
 _MOVERS_CACHE = {"t": 0.0, "data": None}
+_SWINGBOOK_CACHE = {"t": 0.0, "data": None}
+
+
+POSITIONS_FILE = "my_positions.json"
+POS_CAPITAL = 10000  # ₹ deployed per position, for the P&L display
+
+
+def _load_positions():
+    try:
+        with open(POSITIONS_FILE, encoding="utf-8") as f:
+            return json.load(f).get("positions", [])
+    except Exception:
+        return []
+
+
+def _save_positions(poss):
+    with open(POSITIONS_FILE + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"positions": poss}, f, default=str)
+    os.replace(POSITIONS_FILE + ".tmp", POSITIONS_FILE)
+
+
+def _pos_key(d):
+    return (d.get("symbol"), d.get("side"), d.get("date"))
+
+
+def add_position(d):
+    """Record a call the user actually ENTERED (opted in). Dedup by symbol+side+date."""
+    poss = [p for p in _load_positions() if _pos_key(p) != _pos_key(d)]
+    poss.append(d)
+    _save_positions(poss)
+    return len(poss)
+
+
+def remove_position(d):
+    poss = [p for p in _load_positions() if _pos_key(p) != _pos_key(d)]
+    _save_positions(poss)
+    return len(poss)
+
+
+def mybook():
+    """The user's opted-in positions with live price, R, ₹ P&L (₹10k/position) and
+    near-target/near-SL status. This is what they actually hold — tracked closely."""
+    out, total = [], 0.0
+    for p in _load_positions():
+        sym, side = p.get("symbol"), p.get("side")
+        entry, stop, t1 = p.get("entry"), p.get("stop"), p.get("t1")
+        px = None
+        try:
+            ik = oimod.instrument_key(sym)
+            df = swingmod._daily(ik, days=30) if ik else None
+            px = float(df["close"].iloc[-1]) if (df is not None and not df.empty) else None
+        except Exception:
+            px = None
+        if px is None:
+            px = entry
+        long = side == "LONG"
+        risk = abs(entry - stop) if (entry and stop) else 0
+        R = round(((px - entry) / risk) if long else ((entry - px) / risk), 2) if risk else 0.0
+        shares = POS_CAPITAL / entry if entry else 0
+        pnl = round(shares * ((px - entry) if long else (entry - px)))
+        total += pnl
+        to_sl = round((px - stop) / px * 100 if long else (stop - px) / px * 100, 1) if (px and stop) else None
+        to_t1 = round((t1 - px) / px * 100 if long else (px - t1) / px * 100, 1) if (px and t1) else None
+        status = "near_target" if (to_t1 is not None and to_t1 <= 1.5) else \
+                 "near_sl" if (to_sl is not None and to_sl <= 1.5) else "running"
+        out.append({**p, "price": round(px, 2), "R": R, "pnl": pnl,
+                    "to_sl": to_sl, "to_t1": to_t1, "status": status})
+    out.sort(key=lambda x: (x["to_t1"] if x["to_t1"] is not None else 99))
+    return {"positions": out, "total_pnl": round(total), "capital_each": POS_CAPITAL}
+
+
+def swingbook_list():
+    """The user's active swing positions (open book) with live proximity to stop/target.
+    Grading the ledger is slow, so cache ~2 min — the panel polls, this won't re-grade each time."""
+    now = time.time()
+    if _SWINGBOOK_CACHE["data"] is not None and now - _SWINGBOOK_CACHE["t"] < 120:
+        return _SWINGBOOK_CACHE["data"]
+    try:
+        book = swingaudit.open_book()
+    except Exception:
+        book = []
+    _SWINGBOOK_CACHE["t"], _SWINGBOOK_CACHE["data"] = now, book
+    return book
 
 
 def movers_list():
@@ -143,12 +228,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
-        if not (parsed.path.startswith("/log") or parsed.path.startswith("/status")):
+        if not (parsed.path.startswith("/log") or parsed.path.startswith("/status")
+                or parsed.path.startswith("/position/")):
             self._send(404, b'{"error":"not found"}')
             return
         try:
             n = int(self.headers.get("Content-Length", 0))
             payload = json.loads(self.rfile.read(n) or b"{}")
+            if parsed.path.startswith("/position/add"):
+                self._send(200, json.dumps({"ok": True, "count": add_position(payload)}).encode())
+                return
+            if parsed.path.startswith("/position/remove"):
+                self._send(200, json.dumps({"ok": True, "count": remove_position(payload)}).encode())
+                return
             if parsed.path.startswith("/status"):
                 write_status(payload)
                 self._send(200, b'{"ok":true}')
@@ -165,6 +257,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(latest_picks()).encode())
         elif parsed.path.startswith("/movers"):
             self._send(200, json.dumps(movers_list()).encode())
+        elif parsed.path.startswith("/swingbook"):
+            # The user's ACTIVE swing positions (open book) with live near-target/near-SL
+            # status — what the extension's "My Active Swings" panel shows.
+            self._send(200, json.dumps({"book": swingbook_list()}).encode())
+        elif parsed.path.startswith("/mybook"):
+            # Only the calls the user OPTED INTO (actually entered), with ₹ P&L — their
+            # real book, tracked closely.
+            self._send(200, json.dumps(mybook()).encode())
         elif parsed.path.startswith("/watchlist"):
             try:
                 with open("watchlist.json", encoding="utf-8") as f:

@@ -100,42 +100,110 @@ def scan(limit=None, enrich_top=30):
     return {"scanned": len(fast), "regime": swing._nifty_ret()[1], "buys": buys, "watch": watch}
 
 
+def _conviction(r):
+    """Score-based conviction, boosted a tier when a fresh Tier-1 catalyst backs it.
+    The slot action-list takes HIGH only — the quality bar the audit re-sets once it
+    has a real closed sample."""
+    sc = r.get("score", 0)
+    cat = r.get("catalyst")
+    return "HIGH" if (sc >= 75 or (cat and cat.get("tier") == 1 and sc >= 68)) else "GOOD" if sc >= 65 else "OK"
+
+
+def _risk_rs():
+    """Fixed rupee risk per trade = capital × risk%. Same convention as bot.py/risk.py."""
+    cap = float(os.getenv("TRADING_CAPITAL_INR", "100000"))
+    return cap * float(os.getenv("RISK_PER_TRADE_PCT", "0.5")) / 100
+
+
+def _size(r):
+    """Shares to buy so a stop-out loses exactly _risk_rs(). Returns (qty, capital) or None."""
+    lv = r.get("levels") or {}
+    entry_px, stop = lv.get("trigger") or lv.get("entry"), lv.get("stop")
+    if not entry_px or not stop or entry_px == stop:
+        return None
+    rps = abs(entry_px - stop)
+    qty = int(_risk_rs() / rps)
+    return (qty, qty * entry_px) if qty > 0 else None
+
+
+def _book():
+    """The user's REAL book = positions they OPTED INTO (my_positions.json) — what they
+    actually hold, not every paper call. These occupy slots; a slot frees when they exit
+    (tap 'exit') or a time-stop fires. Fast (no grading).
+      opens    — all held positions, with days held vs expected eta
+      timeouts — held positions stalled past their time budget: exit them to free a slot."""
+    import json
+    try:
+        poss = json.load(open("my_positions.json")).get("positions", [])
+    except Exception:
+        poss = []
+    today = datetime.now(TZ).date()
+    mult = float(os.getenv("STALE_ETA_MULT", "2.5"))
+    floor = int(os.getenv("MIN_STALE_DAYS", "7"))
+    opens, timeouts = [], []
+    for p in poss:
+        try:
+            days = (today - datetime.strptime(p["date"], "%Y-%m-%d").date()).days
+        except Exception:
+            days = 0
+        eta = p.get("eta") or 0
+        name = f"{p['symbol']} {p['side']}"
+        opens.append({"name": name, "days": days, "eta": eta})
+        if days >= max(round(eta * mult), floor):
+            timeouts.append({"name": name, "days": days, "eta": eta, "R": 0.0})
+    return opens, timeouts
+
+
 def _line(r):
+    """One decisive ticket line: what to buy, at what price NOW, stop, target, size."""
     lv = r.get("levels") or {}
     ev = r.get("evidence") or {}
     rs = ev.get("rel_strength_vs_nifty_pct")
     deliv = ev.get("delivery_pct")
     sect = ev.get("sector_trend")
-    extra = (f" · deliv {deliv:.0f}%" if deliv is not None else "") + (f" · sector {sect}" if sect else "")
-    why = f"trend {ev.get('trend','?')}, RS {rs:+.1f}% vs NIFTY, RSI {ev.get('rsi','?')}{extra}" if rs is not None else ""
-    oi = ev.get("oi_walls")
-    oistr = f" · OI S ₹{oi['put']:.0f}/R ₹{oi['call']:.0f}" if oi and oi.get("put") and oi.get("call") else ""
-    eta = lv.get("eta_days")
-    etastr = f" · ~{eta}d to T1" if eta else ""
-    setup = lv.get("setup", "")
+    why = (f"trend {ev.get('trend','?')} · RS {rs:+.1f}% · RSI {ev.get('rsi','?')}" if rs is not None else "") \
+        + (f" · deliv {deliv:.0f}%" if deliv is not None else "") + (f" · sector {sect}" if sect else "")
     trig = lv.get("trigger")
-    enter = f"on {setup} — place order ₹{trig}" if trig else f"NOW ₹{lv.get('entry')}"
+    at = f"@₹{lv.get('entry')} at OPEN" if not trig else f"order ₹{trig} (pullback — lower priority)"
+    eta = lv.get("eta_days")
+    etastr = f" · ~{eta}d" if eta else ""
     sc = r.get("score", 0)
+    conv = _conviction(r)
     cat = r.get("catalyst")
-    # Conviction = score, boosted a tier when a fresh real catalyst backs the setup.
-    conv = "HIGH" if (sc >= 75 or (cat and cat.get("tier") == 1 and sc >= 68)) else "GOOD" if sc >= 65 else "OK"
-    catline = f"\n   📣 catalyst: {cat['type']} ({cat['direction']}) — {cat['reason']} [Tier {cat['tier']}]" if cat else ""
-    return (f"{r['symbol']} — {r['action']} {r['side']}  (conviction {conv} · score {sc} · {setup})\n"
-            f"   enter {enter} · stop ₹{lv.get('stop')} · T1 ₹{lv.get('target1')} · T2 ₹{lv.get('target2')} · R:R {lv.get('rr')}{etastr}\n"
-            f"   why: {why}{oistr}{catline}")
+    catline = f"\n   📣 {cat['type']} ({cat['direction']}) — {cat['reason']} [Tier {cat['tier']}]" if cat else ""
+    sz = _size(r)
+    szs = f" · BUY {sz[0]} sh (₹{_risk_rs():,.0f} risk)" if sz else ""
+    return (f"{r['action']} {r['symbol']} {at} · SL ₹{lv.get('stop')} · T1 ₹{lv.get('target1')} · "
+            f"T2 ₹{lv.get('target2')} · R:R {lv.get('rr')}{etastr}{szs} · {conv} {sc}\n"
+            f"   why: {why}{catline}")
 
 
 def report(res):
-    out = [f"# 📈 Swing scan — {datetime.now(TZ):%d %b %Y %H:%M}",
+    s = res.get("slots") or {}
+    out = [f"# 🎯 TODAY'S TRADES — {datetime.now(TZ):%d %b %Y}  (enter at OPEN)",
            f"NIFTY regime: {res['regime']} · {res['scanned']} names scanned", ""]
+    if s:
+        out.append(f"**📊 Book: {s['open']}/{s['max']} slots open · {s['free']} free**")
+        for o in s.get("opens", []):
+            exp = f" vs ~{o['eta']}d exp" if o["eta"] else ""
+            out.append(f"   • holding {o['name']} ({o['days']}d held{exp})")
+        for t in s.get("timeouts", []):
+            exp = f"~{t['eta']}d expected" if t["eta"] else "its budget"
+            out.append(f"   ⚠️ EXIT {t['name']} — time-stop: stalled {t['days']}d ({exp}), "
+                       f"{t['R']:+.2f}R. Frees a slot for a fresh call below.")
+        out.append("")
     if res["buys"]:
-        out.append(f"**{len(res['buys'])} setup(s) — entry/stop/target below:**")
-        for r in res["buys"]:
-            out.append(_line(r))
+        out.append(f"**▶ ENTER THESE AT THE OPEN ({len(res['buys'])} for your free slot(s)):**")
+        for i, r in enumerate(res["buys"], 1):
+            out.append(f"{i}. " + _line(r))
             out.append("")
+    elif s and s.get("free", 0) == 0:
+        out.append("**📦 Book full — no new call today.** A slot frees only when an open swing "
+                   "hits T1/stop or gets time-stopped; then the next morning's best setup takes it. "
+                   "Doing nothing is the correct move.")
     else:
-        out.append("**No clean swing setup today — SIT OUT.** Nothing cleared the score + "
-                   "reward:risk gate (market likely extended or choppy). Forcing a trade here is "
+        out.append("**No HIGH-conviction setup today — SIT OUT.** Slots are free but nothing "
+                   "cleared the HIGH bar (market likely extended or choppy). Forcing a trade here is "
                    "how edges die. Closest names to watch for a pullback entry:")
         out.append("")
         for r in res["watch"]:
@@ -147,16 +215,35 @@ def report(res):
                            f"R:R {lv.get('rr')} — needs score ≥60")
             else:
                 out.append(f"- {r['symbol']} (score {r['score']}, {ev.get('trend','?')}, RSI {ev.get('rsi','?')}) — no clean level yet")
+    if s.get("candidates", 0) > len(res["buys"]):
+        out.append("")
+        out.append(f"_({s['candidates']} setups scored; showing only the top HIGH-conviction ones that fit "
+                   "your free slots. The rest are hidden on purpose — focus, not a firehose.)_")
     out.append("")
-    out.append("_One brain: identical to the extension panel's call for each name. Swing/daily. "
-               "Paper first; honour the stop. Not a prediction — a framed setup. No proven edge yet (audit.py)._")
+    out.append("**📏 RULES (Phase-1 validation — real money, micro size):**")
+    out.append(f"• Enter at the OPEN near the stated price · BUY the share count shown (₹{_risk_rs():,.0f} risk each)")
+    out.append("• If it OPENS >1% away from the stated entry, SKIP it — the R:R has changed")
+    out.append("• SL is mechanical — NEVER move it down, never average a loser")
+    out.append("• 2 stop-outs in one day → STOP trading for the day")
+    out.append("• Tap ✓ I'm in (extension) on each real fill so your book + P&L track it")
+    out.append("• Goal = 20–30 real closed trades, then go/no-go. Not proven yet — size stays small.")
+    out.append("")
+    out.append("_One brain: identical to the extension panel's call. Swing/daily, momentum entry. "
+               "Not a prediction — a framed setup with a stop. Honour the stop._")
     return "\n".join(out)
 
 
 def push(text, res):
     flags = {a for a in sys.argv[1:] if a.startswith("--")}
-    subj = ("Swing: " + ", ".join(f"{r['action']} {r['symbol']}" for r in res["buys"][:4])) if res["buys"] \
-        else "Swing scan: no setup — sit out"
+    s = res.get("slots") or {}
+    if res["buys"]:
+        subj = "Swing: " + ", ".join(f"{r['action']} {r['symbol']}" for r in res["buys"][:4])
+    elif s.get("timeouts"):
+        subj = "Swing: EXIT " + ", ".join(t["name"] for t in s["timeouts"][:3])
+    elif s.get("free", 1) == 0:
+        subj = f"Swing: book full ({s['open']}/{s['max']}) — hold"
+    else:
+        subj = "Swing scan: no setup — sit out"
     if "--email" in flags:
         try:
             import bot
@@ -178,7 +265,13 @@ def push(text, res):
                                 f"order ₹{order} · SL ₹{lv.get('stop')} · T1 ₹{lv.get('target1')} · R:R {lv.get('rr')}")
                 head = "\n".join(rows)
             else:
-                head = "No clean swing setup today — sit out."
+                s = res.get("slots") or {}
+                if s.get("timeouts"):
+                    head = "Time-stop EXIT: " + ", ".join(t["name"] for t in s["timeouts"])
+                elif s.get("free", 1) == 0:
+                    head = f"Book full ({s['open']}/{s['max']}) — hold, no new call today."
+                else:
+                    head = "No HIGH-conviction setup today — sit out."
             urllib.request.urlopen(urllib.request.Request(
                 "https://ntfy.sh/" + os.getenv("NTFY_TOPIC").strip(), data=head.encode("utf-8"),
                 headers={"Title": subj, "Tags": "chart_with_upwards_trend"}), timeout=10)
@@ -270,6 +363,20 @@ def main():
         print("swing_scan already ran today — skipping (use --force to re-run).")
         return
     res = scan(limit=limit)
+    # Capital-aware slots: issue NEW HIGH-conviction calls only into FREE slots, so a
+    # multi-day book never grows past MAX_OPEN_SWINGS. res["buys"] becomes the action list
+    # (what you fund + what the ledger grades); the fuller ranked set is just context.
+    max_open = int(os.getenv("MAX_OPEN_SWINGS", "4"))
+    opens, timeouts = _book()
+    free = max(0, max_open - len(opens))
+    full = res["buys"]
+    high = [r for r in full if _conviction(r) == "HIGH"]
+    # Enter-NOW (momentum, no trigger) setups lead — the validated edge and what you can act
+    # on at the open — then pullback-limit setups, each sub-ranked by score.
+    high.sort(key=lambda r: (0 if not (r.get("levels") or {}).get("trigger") else 1, -(r.get("score") or 0)))
+    res["buys"] = high[:free]
+    res["slots"] = {"max": max_open, "open": len(opens), "free": free,
+                    "opens": opens, "timeouts": timeouts, "candidates": len(full)}
     text = report(res)
     print(text)
     if _trading_day_ok():

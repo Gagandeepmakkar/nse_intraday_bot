@@ -114,6 +114,15 @@
 .vim-mv b { font-weight: 800; white-space: nowrap; }
 .vim-mv i { font-style: normal; color: #8b95a3; font-size: 9.5px; }
 .vim-mv span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vim-sw { padding: 7px 8px; margin-bottom: 5px; border: 1px solid #1b232e; border-radius: 8px; background: #10151d; cursor: pointer; line-height: 1.35; }
+.vim-sw:hover { background: #151c26; border-color: #2a3647; }
+.vim-sw-top { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-size: 12px; }
+.vim-sw-top b { font-weight: 800; white-space: nowrap; }
+.vim-sw-lv { font-size: 10px; margin-top: 3px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.vim-mb-tot { font-size: 12px; margin-bottom: 7px; padding-bottom: 6px; border-bottom: 1px solid #1b232e; }
+.vim-mb-tot b { font-weight: 800; }
+.vim-out { padding: 1px 6px; font-size: 9px; opacity: .7; }
+.vim-out:hover { opacity: 1; }
 
 /* settings */
 .vim-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 10px; margin-bottom: 12px; }

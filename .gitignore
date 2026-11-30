@@ -18,3 +18,6 @@ swing_watch.json.tmp
 swing_watch.json.tmp
 .delivery.json
 .sectors.json
+my_positions.json
+swing_ledger.pre-slots.jsonl
+swing_ledger.pre-slots.jsonl.bak

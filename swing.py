@@ -268,6 +268,12 @@ def score(symbol, catalyst=None, fast=False):
         ]
 
     best = None
+    # Momentum-entry mode (default ON): take the enter-NOW setup as soon as it clears
+    # R:R>=1.5, instead of picking the highest-R:R candidate (which structurally favours
+    # pullback limits). Validated on real calls: buy-at-signal +14.1% vs buy-the-dip -9.1%,
+    # and pullback limits only fill ~36% of the time (you wait 2-3 days for a dip that
+    # never comes). Set MOMENTUM_ENTRY=0 to restore best-R:R (pullback) selection.
+    momentum_first = os.getenv("MOMENTUM_ENTRY", "1") == "1"
     for m in _models(long):
         if not m:
             continue
@@ -278,9 +284,15 @@ def score(symbol, catalyst=None, fast=False):
         if risk < 0.6 * atr:
             continue
         rr = round(abs(t1 - entry) / risk, 2)
-        if rr >= 1.5 and (best is None or rr > best["rr"]):
-            best = {"setup": typ, "entry": round(entry, 2), "trigger": (round(trig, 2) if trig else None),
-                    "stop": stp, "t1": round(t1, 2), "t2": round(t2, 2), "rr": rr, "t1_label": lab}
+        if rr < 1.5:
+            continue
+        cand = {"setup": typ, "entry": round(entry, 2), "trigger": (round(trig, 2) if trig else None),
+                "stop": stp, "t1": round(t1, 2), "t2": round(t2, 2), "rr": rr, "t1_label": lab}
+        if momentum_first and typ == "momentum":
+            best = cand   # enter-now clears the bar — take it, don't wait for a dip
+            break
+        if best is None or rr > best["rr"]:
+            best = cand
 
     thin = turnover_cr < 2.0
     action, levels = "WAIT", None

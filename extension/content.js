@@ -14,7 +14,7 @@
     url: "", auth: "", symbol: "", interval: 5,
     phase: 0, entry: 0, stop: 0, t1: 0, t2: 0, t1done: false, eScore: 0, entry0: 0, stop0: 0,
     chart: null, series: null, lines: [], ro: null, panel: null, hh: 0, ll: 0, atr0: 0,
-    price: 0, shares: 0, lastOk: 0, blocked: false, news: {}, oi: null, swing: null, lastBetterAt: 0, unsupported: false, movers: [], watchlist: {}, watchlistPicks: [], lastRawUrl: ""
+    price: 0, shares: 0, lastOk: 0, blocked: false, news: {}, oi: null, swing: null, lastBetterAt: 0, unsupported: false, movers: [], watchlist: {}, watchlistPicks: [], mybook: null, lastRawUrl: ""
   };
 
   // ---- Persisted config + UI geometry ----
@@ -111,6 +111,8 @@
     const enter = lv.trigger ? ('Order <b>₹' + lv.trigger + '</b>') : ('Enter <b>₹' + (lv.entry != null ? lv.entry : '?') + '</b>');
     const levels = lv.entry ? ('<div style="font-size:12px;margin-top:4px">' + enter + ' · SL <b>₹' + lv.stop + '</b> · T1 <b>₹' + lv.target1 + '</b> · T2 <b>₹' + lv.target2 + '</b> · R:R <b>' + lv.rr + '</b>' + eta + '</div>') : "";
     const setup = lv.setup ? (' <span style="font-size:11px;opacity:.7">' + lv.setup + '</span>') : '';
+    const actionable = (s.action === "BUY" || s.action === "SELL") && lv.entry != null;
+    const iminBtn = actionable ? '<button id="vim-imin" class="vim-mini" style="margin-top:8px;width:100%">✓ I\'m in — track this as my position</button>' : '';
     el.innerHTML =
       '<div style="border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:8px;margin:2px 0 10px;background:rgba(255,255,255,.04)">' +
         '<div style="font-size:10px;letter-spacing:.3px;opacity:.65;margin-bottom:3px">🎯 DAILY SWING CALL · same as your mail</div>' +
@@ -118,7 +120,13 @@
         levels +
         '<div style="font-size:11px;opacity:.75;margin-top:3px">' + why + '</div>' +
         '<div style="font-size:11px;opacity:.6;margin-top:2px">' + (s.note || "") + '</div>' +
+        iminBtn +
       '</div>';
+    const b = $("vim-imin");
+    if (b) b.onclick = () => {
+      const pos = { symbol: S.symbol, side: s.side, entry: lv.entry, stop: lv.stop, t1: lv.target1, t2: lv.target2, eta: lv.eta_days, setup: lv.setup, date: new Date().toISOString().slice(0, 10) };
+      try { chrome.runtime.sendMessage({ __posAdd: true, pos: pos }, () => { b.textContent = "✓ added to My Positions"; b.disabled = true; fetchMyBook(); }); } catch (e) {}
+    };
   }
 
   function reset() { S.phase = 0; S.t1done = false; S.eScore = 0; S.entry = S.stop = S.t1 = S.t2 = S.entry0 = S.stop0 = 0; }
@@ -207,8 +215,7 @@
         '<div id="vim-chart"></div>' +
         '<div id="vim-meta"></div>' +
         '<div id="vim-stats"></div>' +
-        '<div class="vim-sec open" id="sec-watch"><div class="vim-sec-h" data-sec="watch"><span>🎯 Watchlist (tomorrow / today)</span><span class="vim-caret">▾</span></div><div id="vim-watch" class="vim-sec-b"></div></div>' +
-        '<div class="vim-sec open" id="sec-movers"><div class="vim-sec-h" data-sec="movers"><span>🔥 Market movers (live)</span><span class="act"><button id="vim-mvref" class="vim-mini">↻</button><span class="vim-caret">▾</span></span></div><div id="vim-movers" class="vim-sec-b"></div></div>' +
+        '<div class="vim-sec open" id="sec-mybook"><div class="vim-sec-h" data-sec="mybook"><span>💼 My Positions</span><span class="act"><button id="vim-mbref" class="vim-mini">↻</button><span class="vim-caret">▾</span></span></div><div id="vim-mybook" class="vim-sec-b"></div></div>' +
         '<div class="vim-sec" id="sec-journal"><div class="vim-sec-h" data-sec="journal"><span>Journal</span><span class="act"><button id="vim-exp" class="vim-mini">Export</button><button id="vim-clr" class="vim-mini">Reset</button><span class="vim-caret">▾</span></span></div><div id="vim-journal" class="vim-sec-b"></div></div>' +
         '<div class="vim-sec" id="sec-settings"><div class="vim-sec-h" data-sec="settings"><span>Settings</span><span class="vim-caret">▾</span></div>' +
           '<div id="vim-settings" class="vim-sec-b hidden">' +
@@ -247,7 +254,7 @@
     if (window.Notification && Notification.permission === "granted") cta.style.display = "none";
     cta.onclick = () => { try { Notification.requestPermission().then((r) => { if (r === "granted") { cta.style.display = "none"; notify("Alerts on", "You'll be pinged on BUY / SELL / targets."); } }); } catch (e) {} };
     $("vim-exp").onclick = exportCsv;
-    $("vim-mvref").onclick = (e) => { e.stopPropagation(); fetchMovers(); };
+    $("vim-mbref").onclick = (e) => { e.stopPropagation(); fetchMyBook(); };
     $("vim-clr").onclick = () => { if (confirm("Reset today's stats and journal?")) { STATS = freshStats(); JOURNAL = []; saveStats(); renderStats(); renderJournal(); } };
     $("set-save").onclick = readSettingsUI;
     $("set-ntfytest").onclick = () => {
@@ -262,7 +269,7 @@
       setStatus("connecting Telegram…");
       try { chrome.runtime.sendMessage({ __tgConnect: true, token: CFG.tgToken }, (r) => { if (r && r.ok && r.chat) { CFG.tgChat = r.chat; $("set-tgchat").value = r.chat; saveCfg(); setStatus("Telegram ✓ connected"); } else setStatus("press Start in your bot, then retry"); }); } catch (e) {}
     };
-    syncSettingsUI(); S.chart = null; renderStats(); renderJournal(); renderMovers(); renderWatchlist(); fetchMovers(); fetchWatchlist();
+    syncSettingsUI(); S.chart = null; renderStats(); renderJournal(); fetchMyBook();
   }
   function toggleSec(name) {
     const sec = $("sec-" + name), body = $("vim-" + name);
@@ -419,6 +426,35 @@
   }
   function fetchMovers() {
     try { chrome.runtime.sendMessage({ __movers: true }, (r) => { if (r && Array.isArray(r.picks)) { S.movers = r.picks; renderMovers(); } }); } catch (e) {}
+  }
+  function fetchMyBook() {
+    const el = $("vim-mybook"); if (el && !S.mybook) el.innerHTML = '<div class="vim-je muted">Loading your positions…</div>';
+    try { chrome.runtime.sendMessage({ __mybook: true }, (r) => { S.mybook = r || { positions: [], total_pnl: 0, capital_each: 10000 }; renderMyBook(); }); } catch (e) {}
+  }
+  function renderMyBook() {
+    const el = $("vim-mybook"); if (!el) return;
+    const d = S.mybook || { positions: [] };
+    const ps = d.positions || [];
+    if (!ps.length) { el.innerHTML = '<div class="vim-je muted">No positions yet. On a stock with a swing call, tap <b>✓ I\'m in</b> to track it here. (server must be running)</div>'; return; }
+    const tcls = d.total_pnl > 0 ? "pos" : d.total_pnl < 0 ? "neg" : "muted";
+    const head = '<div class="vim-mb-tot">Total P&L <b class="' + tcls + '">' + (d.total_pnl > 0 ? "+" : "") + '₹' + d.total_pnl + '</b> <span class="muted">(₹' + (d.capital_each || 10000) + '/position)</span></div>';
+    const rows = ps.map((p) => {
+      const tag = p.status === "near_target" ? '<b class="pos">🎯 NEAR T1</b>' : p.status === "near_sl" ? '<b class="neg">⚠️ NEAR SL</b>' : '<span class="muted">running</span>';
+      const pcls = p.pnl > 0 ? "pos" : p.pnl < 0 ? "neg" : "muted";
+      return '<div class="vim-sw" data-sym="' + p.symbol + '">'
+        + '<div class="vim-sw-top"><b>' + (p.side === "LONG" ? "▲" : "▼") + ' ' + p.symbol + '</b> ' + tag
+        + ' <b class="' + pcls + '">' + (p.pnl > 0 ? "+" : "") + '₹' + p.pnl + ' (' + (p.R > 0 ? "+" : "") + p.R + 'R)</b></div>'
+        + '<div class="vim-sw-lv muted">now ₹' + p.price + ' · SL ₹' + p.stop + (p.to_sl != null ? ' (' + p.to_sl + '%)' : '') + ' · T1 ₹' + p.t1 + (p.to_t1 != null ? ' (' + p.to_t1 + '%)' : '')
+        + ' <button class="vim-mini vim-out" data-sym="' + p.symbol + '" data-side="' + p.side + '" data-date="' + (p.date || '') + '">exit</button></div>'
+        + '</div>';
+    }).join("");
+    el.innerHTML = head + rows;
+    el.querySelectorAll(".vim-out").forEach((b) => b.onclick = (e) => {
+      e.stopPropagation();
+      const pos = { symbol: b.getAttribute("data-sym"), side: b.getAttribute("data-side"), date: b.getAttribute("data-date") };
+      try { chrome.runtime.sendMessage({ __posRemove: true, pos: pos }, () => fetchMyBook()); } catch (err) {}
+    });
+    el.querySelectorAll(".vim-sw").forEach((row) => row.onclick = () => window.open("https://groww.in/search?q=" + encodeURIComponent(row.getAttribute("data-sym")), "_blank"));
   }
   function fetchWatchlist() {
     try { chrome.runtime.sendMessage({ __watchlist: true }, (r) => { const picks = (r && r.picks) || []; const m = {}; picks.forEach(p => { if (p.bias && p.bias !== "flat") m[p.symbol] = p.bias; }); S.watchlist = m; S.watchlistPicks = picks; renderWatchlist(); }); } catch (e) {}
