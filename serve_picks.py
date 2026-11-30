@@ -75,8 +75,11 @@ def mybook():
         px = None
         try:
             ik = oimod.instrument_key(sym)
-            df = swingmod._daily(ik, days=30) if ik else None
-            px = float(df["close"].iloc[-1]) if (df is not None and not df.empty) else None
+            if ik:
+                px = swingmod._ltp(ik)   # LIVE Upstox LTP — the system's single source of truth
+                if px is None:           # market closed / no tick -> last completed daily close
+                    df = swingmod._daily(ik, days=30)
+                    px = float(df["close"].iloc[-1]) if (df is not None and not df.empty) else None
         except Exception:
             px = None
         if px is None:
