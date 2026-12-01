@@ -268,12 +268,14 @@ def score(symbol, catalyst=None, fast=False):
         ]
 
     best = None
-    # Momentum-entry mode (default ON): take the enter-NOW setup as soon as it clears
-    # R:R>=1.5, instead of picking the highest-R:R candidate (which structurally favours
-    # pullback limits). Validated on real calls: buy-at-signal +14.1% vs buy-the-dip -9.1%,
-    # and pullback limits only fill ~36% of the time (you wait 2-3 days for a dip that
-    # never comes). Set MOMENTUM_ENTRY=0 to restore best-R:R (pullback) selection.
-    momentum_first = os.getenv("MOMENTUM_ENTRY", "1") == "1"
+    # "Best shot to win": pick the entry type (momentum vs pullback/breakout) with the highest
+    # EXPECTED R:R = R:R x fill-chance. A momentum (enter-now) entry fills ~always; a pullback
+    # limit only pays off when price actually reaches it (~40% historically), so it must earn a
+    # clearly higher R:R to beat buying now. Validated direction: buy-at-signal +14.1% vs
+    # buy-the-dip -9.1%. Honest proxy, not a true win-prob (only ~5 closed) — refine as audit
+    # grows. MOMENTUM_ENTRY=0 restores plain best-R:R selection (ignores fill-chance).
+    ev_mode = os.getenv("MOMENTUM_ENTRY", "1") == "1"
+    pb_fill = float(os.getenv("SWING_PULLBACK_FILL", "0.4"))
     for m in _models(long):
         if not m:
             continue
@@ -286,12 +288,13 @@ def score(symbol, catalyst=None, fast=False):
         rr = round(abs(t1 - entry) / risk, 2)
         if rr < 1.5:
             continue
+        fill = 1.0 if typ == "momentum" else pb_fill
+        ev = round(rr * fill, 2)
         cand = {"setup": typ, "entry": round(entry, 2), "trigger": (round(trig, 2) if trig else None),
-                "stop": stp, "t1": round(t1, 2), "t2": round(t2, 2), "rr": rr, "t1_label": lab}
-        if momentum_first and typ == "momentum":
-            best = cand   # enter-now clears the bar — take it, don't wait for a dip
-            break
-        if best is None or rr > best["rr"]:
+                "stop": stp, "t1": round(t1, 2), "t2": round(t2, 2), "rr": rr, "ev": ev, "t1_label": lab}
+        rank = ev if ev_mode else rr
+        best_rank = (best.get("ev") if ev_mode else best.get("rr")) if best else -1
+        if best is None or rank > best_rank:
             best = cand
 
     thin = turnover_cr < 2.0
@@ -300,7 +303,7 @@ def score(symbol, catalyst=None, fast=False):
         eta = max(1, round(abs(best["t1"] - best["entry"]) / atr)) if atr > 0 else None
         levels = {"entry": best["entry"], "trigger": best["trigger"], "stop": best["stop"],
                   "target1": best["t1"], "target2": best["t2"], "rr": best["rr"],
-                  "t1_label": best["t1_label"], "eta_days": eta, "setup": best["setup"]}
+                  "ev": best.get("ev"), "t1_label": best["t1_label"], "eta_days": eta, "setup": best["setup"]}
     # Regime gate: don't fight the tape — no fresh LONGs in a DOWN market, no SHORTs in UP.
     regime_block = (long and regime == "DOWN") or (not long and regime == "UP")
     if thin:

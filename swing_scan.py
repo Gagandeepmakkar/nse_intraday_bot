@@ -173,8 +173,10 @@ def _line(r):
     catline = f"\n   📣 {cat['type']} ({cat['direction']}) — {cat['reason']} [Tier {cat['tier']}]" if cat else ""
     sz = _size(r)
     szs = f" · BUY {sz[0]} sh (₹{_risk_rs():,.0f} risk)" if sz else ""
+    ev = lv.get("ev")
+    evs = f" · R:R {lv.get('rr')} (best-shot {ev})" if ev is not None else f" · R:R {lv.get('rr')}"
     return (f"{r['action']} {r['symbol']} {at} · SL ₹{lv.get('stop')} · T1 ₹{lv.get('target1')} · "
-            f"T2 ₹{lv.get('target2')} · R:R {lv.get('rr')}{etastr}{szs} · {conv} {sc}\n"
+            f"T2 ₹{lv.get('target2')}{evs}{etastr}{szs} · {conv} {sc}\n"
             f"   why: {why}{catline}")
 
 
@@ -272,9 +274,12 @@ def push(text, res):
                     head = f"Book full ({s['open']}/{s['max']}) — hold, no new call today."
                 else:
                     head = "No HIGH-conviction setup today — sit out."
+            # HTTP headers must be latin-1; the subject has em-dashes/₹ (non-latin-1) that
+            # crash the push — ASCII-clean the Title (body stays utf-8).
+            title = subj.replace("—", "-").encode("ascii", "ignore").decode() or "Swing"
             urllib.request.urlopen(urllib.request.Request(
                 "https://ntfy.sh/" + os.getenv("NTFY_TOPIC").strip(), data=head.encode("utf-8"),
-                headers={"Title": subj, "Tags": "chart_with_upwards_trend"}), timeout=10)
+                headers={"Title": title, "Tags": "chart_with_upwards_trend"}), timeout=10)
             print("[pushed]", file=sys.stderr)
         except Exception as e:
             print(f"[ntfy failed: {e}]", file=sys.stderr)
@@ -371,9 +376,10 @@ def main():
     free = max(0, max_open - len(opens))
     full = res["buys"]
     high = [r for r in full if _conviction(r) == "HIGH"]
-    # Enter-NOW (momentum, no trigger) setups lead — the validated edge and what you can act
-    # on at the open — then pullback-limit setups, each sub-ranked by score.
-    high.sort(key=lambda r: (0 if not (r.get("levels") or {}).get("trigger") else 1, -(r.get("score") or 0)))
+    # Rank by "best shot to win" = expected R:R (R:R x fill-chance from swing.py), so an
+    # enter-now momentum call outranks a pullback unless the pullback's R:R clearly makes up
+    # for its lower fill odds. Ties broken by conviction score.
+    high.sort(key=lambda r: (-((r.get("levels") or {}).get("ev") or 0), -(r.get("score") or 0)))
     res["buys"] = high[:free]
     res["slots"] = {"max": max_open, "open": len(opens), "free": free,
                     "opens": opens, "timeouts": timeouts, "candidates": len(full)}
