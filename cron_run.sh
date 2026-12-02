@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Cron wrapper: run the scan, then notify. Called by crontab at the scheduled IST
-# times. The bot's own market-closed guard makes weekend/holiday runs a no-op, and
-# we only notify when FRESH picks were produced this run (not stale leftovers).
+# Cron wrapper (SWING_ONLY): each scheduled IST slot runs the live swing pipeline —
+# morning watchlist + swing_scan ticket + briefing, mid-day movers + swing_watch, and
+# the post-close swing_audit. The retired intraday engine (bot/track/audit) is no longer
+# run. Each script self-skips on weekends/holidays and only mails when there's something.
 cd "$(dirname "$0")" || exit 1
 LOG="cron.log"
 
@@ -15,7 +16,6 @@ LOG="cron.log"
     nohup python serve_picks.py >> serve.log 2>&1 &
     sleep 1
   fi
-  python track.py || true          # grade yesterday's picks
   # Crypto is 24/7 — check BTC/ETH Donchian trend every slot; alert only on trend change.
   python crypto_monitor.py --ntfy --email || echo "crypto_monitor exited non-zero"
   # Pre-open WATCHLIST (morning, ~09:10): top hot stocks with pre-open gaps.
@@ -33,7 +33,6 @@ LOG="cron.log"
   if [ "$HM" -ge 912 ] && [ "$HM" -lt 930 ]; then
     python briefing.py --ntfy --email || echo "briefing.py exited non-zero"
   fi
-  python bot.py || echo "bot.py exited non-zero"
   # Evening WATCHLIST (~18:00): tomorrow's candidates from today's catalysts + movers.
   if [ "$HM" -ge 1800 ] && [ "$HM" -lt 1830 ]; then
     python watchlist.py --evening --ntfy --email || echo "watchlist evening failed"
@@ -51,35 +50,8 @@ LOG="cron.log"
     # Final trigger sweep at close — the intraday slots stop at 14:30, so this catches
     # any buy-zone/T1/stop hit in the last hour (14:30-15:30).
     python swing_watch.py --ntfy || echo "swing_watch.py (close) exited non-zero"
-    python audit.py --ntfy --email || echo "audit.py exited non-zero"
     # Auto-grade every swing call against real prices (did it hit target/stop,
     # expected vs actual days) — the honesty layer for the swing engine.
     python swing_audit.py --ntfy --email || echo "swing_audit.py exited non-zero"
   fi
 } >> "$LOG" 2>&1
-
-# Pull the latest picks and only act if they were written in the last 10 minutes.
-PICKS=$(python - <<'PY'
-import sqlite3, datetime
-try:
-    con = sqlite3.connect("signals.db")
-    row = con.execute("SELECT created_at FROM signals_v2 ORDER BY created_at DESC LIMIT 1").fetchone()
-    if row:
-        ts = datetime.datetime.strptime(row[0].replace(" IST", ""), "%Y-%m-%d %H:%M:%S")
-        if (datetime.datetime.now() - ts).total_seconds() <= 600:  # fresh this run
-            rows = con.execute(
-                "SELECT symbol,side,entry,stop,target1 FROM signals_v2 WHERE created_at=?",
-                (row[0],)).fetchall()
-            print(" | ".join(f"{s} {sd} @{e:.1f} SL{st:.1f} T{t:.1f}" for s, sd, e, st, t in rows))
-except Exception:
-    pass
-PY
-)
-
-if [ -n "$PICKS" ]; then
-  osascript -e "display notification \"$PICKS\" with title \"NSE Intraday picks\" sound name \"Glass\"" 2>/dev/null || true
-  open dashboard.html 2>/dev/null || true
-  echo "notified: $PICKS" >> "$LOG"
-else
-  echo "no fresh picks (market closed or no qualified trade) — no notification" >> "$LOG"
-fi

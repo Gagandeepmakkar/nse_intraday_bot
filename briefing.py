@@ -249,9 +249,30 @@ def analyse(symbol):
     return "\n".join(out)
 
 
+def _sent_today():
+    """True if the briefing already went out today — so when both the 09:10 and 09:12
+    scheduler slots fire in the same minute (late laptop wake), it mails only ONCE."""
+    try:
+        with open(".briefing_sent") as f:
+            return f.read().strip() == datetime.now(TZ).strftime("%Y-%m-%d")
+    except Exception:
+        return False
+
+
+def _mark_sent():
+    try:
+        with open(".briefing_sent", "w") as f:
+            f.write(datetime.now(TZ).strftime("%Y-%m-%d"))
+    except Exception:
+        pass
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     flags = {a for a in sys.argv[1:] if a.startswith("--")}
+    if "--force" not in flags and ("--email" in flags or "--ntfy" in flags) and _sent_today():
+        print("briefing already sent today — skipping.")
+        return
     env_syms = [s.strip().upper() for s in os.getenv("BRIEF_SYMBOLS", "").split(",") if s.strip()]
     symbols = [s.upper() for s in args] or env_syms or ["RELIANCE"]
 
@@ -282,6 +303,9 @@ def main():
                 print("[pushed to phone]", file=sys.stderr)
             except Exception as e:
                 print(f"[ntfy failed: {e}]", file=sys.stderr)
+
+    if "--email" in flags or "--ntfy" in flags:
+        _mark_sent()  # record today's send so a second same-day slot skips
 
 
 if __name__ == "__main__":

@@ -16,7 +16,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import analyze as analyzer
 import oi as oimod
 import swing as swingmod
-import swing_audit as swingaudit
 
 DB = "signals.db"
 PORT = 8787
@@ -26,7 +25,6 @@ _NEWS_CACHE = {}            # { "SYMBOL|YYYY-MM-DD": {sentiment, caution, headli
 
 import time
 _MOVERS_CACHE = {"t": 0.0, "data": None}
-_SWINGBOOK_CACHE = {"t": 0.0, "data": None}
 
 
 POSITIONS_FILE = "my_positions.json"
@@ -98,20 +96,6 @@ def mybook():
                     "to_sl": to_sl, "to_t1": to_t1, "status": status})
     out.sort(key=lambda x: (x["to_t1"] if x["to_t1"] is not None else 99))
     return {"positions": out, "total_pnl": round(total), "capital_each": POS_CAPITAL}
-
-
-def swingbook_list():
-    """The user's active swing positions (open book) with live proximity to stop/target.
-    Grading the ledger is slow, so cache ~2 min — the panel polls, this won't re-grade each time."""
-    now = time.time()
-    if _SWINGBOOK_CACHE["data"] is not None and now - _SWINGBOOK_CACHE["t"] < 120:
-        return _SWINGBOOK_CACHE["data"]
-    try:
-        book = swingaudit.open_book()
-    except Exception:
-        book = []
-    _SWINGBOOK_CACHE["t"], _SWINGBOOK_CACHE["data"] = now, book
-    return book
 
 
 def movers_list():
@@ -260,10 +244,6 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(latest_picks()).encode())
         elif parsed.path.startswith("/movers"):
             self._send(200, json.dumps(movers_list()).encode())
-        elif parsed.path.startswith("/swingbook"):
-            # The user's ACTIVE swing positions (open book) with live near-target/near-SL
-            # status — what the extension's "My Active Swings" panel shows.
-            self._send(200, json.dumps({"book": swingbook_list()}).encode())
         elif parsed.path.startswith("/mybook"):
             # Only the calls the user OPTED INTO (actually entered), with ₹ P&L — their
             # real book, tracked closely.

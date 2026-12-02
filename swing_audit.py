@@ -167,28 +167,6 @@ def audit():
     return graded, closed, openp, pending
 
 
-def open_book():
-    """The active swing book for the extension panel: every position still OPEN, with its
-    live price and proximity to stop/target (near_target / near_sl / running). This is what
-    the user actually holds — not movers or catalyst lists. Sorted closest-to-target first."""
-    _, _, openp, _ = audit()
-    out = []
-    for o in openp:
-        ik = oi.instrument_key(o["symbol"])
-        df = swing._daily(ik, days=30) if ik else None
-        px = float(df["close"].iloc[-1]) if (df is not None and not df.empty) else o["entry"]
-        long = o["side"] == "LONG"
-        stop, t1 = o["stop"], o["t1"]
-        to_sl = (px - stop) / px * 100 if long else (stop - px) / px * 100
-        to_t1 = (t1 - px) / px * 100 if long else (px - t1) / px * 100
-        status = "near_target" if to_t1 <= 1.5 else "near_sl" if to_sl <= 1.5 else "running"
-        out.append({"symbol": o["symbol"], "side": o["side"], "entry": o["entry"], "stop": stop,
-                    "t1": t1, "price": round(px, 2), "to_sl": round(to_sl, 1),
-                    "to_t1": round(to_t1, 1), "R": o["R"], "days": o["days"], "status": status})
-    out.sort(key=lambda x: x["to_t1"])
-    return out
-
-
 def report():
     graded, closed, openp, pending = audit()
     out = [f"# 📒 Swing audit — {datetime.now(TZ):%d %b %Y}"]

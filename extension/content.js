@@ -14,7 +14,7 @@
     url: "", auth: "", symbol: "", interval: 5,
     phase: 0, entry: 0, stop: 0, t1: 0, t2: 0, t1done: false, eScore: 0, entry0: 0, stop0: 0,
     chart: null, series: null, lines: [], ro: null, panel: null, hh: 0, ll: 0, atr0: 0,
-    price: 0, shares: 0, lastOk: 0, blocked: false, news: {}, oi: null, swing: null, lastBetterAt: 0, unsupported: false, movers: [], watchlist: {}, watchlistPicks: [], mybook: null, lastRawUrl: ""
+    price: 0, shares: 0, lastOk: 0, blocked: false, news: {}, oi: null, swing: null, lastBetterAt: 0, unsupported: false, watchlist: {}, watchlistPicks: [], mybook: null, lastRawUrl: ""
   };
 
   // ---- Persisted config + UI geometry ----
@@ -424,9 +424,6 @@
       return `<div class="vim-je"><span>${hh} ${j.side} ${j.sym}</span><b class="${j.R > 0 ? "pos" : j.R < 0 ? "neg" : ""}">${j.R > 0 ? "+" : ""}${j.R}R <i>${j.exit}</i></b></div>`;
     }).join("");
   }
-  function fetchMovers() {
-    try { chrome.runtime.sendMessage({ __movers: true }, (r) => { if (r && Array.isArray(r.picks)) { S.movers = r.picks; renderMovers(); } }); } catch (e) {}
-  }
   function fetchMyBook() {
     const el = $("vim-mybook"); if (el && !S.mybook) el.innerHTML = '<div class="vim-je muted">Loading your positions…</div>';
     try { chrome.runtime.sendMessage({ __mybook: true }, (r) => { S.mybook = r || { positions: [], total_pnl: 0, capital_each: 10000 }; renderMyBook(); }); } catch (e) {}
@@ -468,15 +465,6 @@
       const cls = up ? "pos" : dn ? "neg" : "muted", arr = up ? "▲" : dn ? "▼" : "•";
       const cat = p.catalyst ? ` · <i>${p.catalyst}</i>` : "";
       return `<div class="vim-mv" data-sym="${p.symbol}" title="open on Groww"><span><b class="${cls}">${arr} ${p.symbol}</b>${cat}</span><b class="${cls}">${p.bias}</b></div>`;
-    }).join("");
-    el.querySelectorAll(".vim-mv").forEach((row) => row.onclick = () => window.open("https://groww.in/search?q=" + encodeURIComponent(row.getAttribute("data-sym")), "_blank"));
-  }
-  function renderMovers() {
-    const el = $("vim-movers"); if (!el) return;
-    if (!S.movers.length) { el.innerHTML = '<div class="vim-je muted">No movers yet — opens at market hours (server must be running).</div>'; return; }
-    el.innerHTML = S.movers.map((m) => {
-      const up = m.side === "LONG", cat = m.catalyst ? ` · <i>${m.catalyst}</i>` : "";
-      return `<div class="vim-mv" data-sym="${m.symbol}" title="open on Groww"><span><b class="${up ? "pos" : "neg"}">${up ? "▲" : "▼"} ${m.symbol}</b> <span class="muted">${m.stage}</span>${cat}</span><b class="${up ? "pos" : "neg"}">${m.pChange > 0 ? "+" : ""}${Number(m.pChange).toFixed(1)}%</b></div>`;
     }).join("");
     el.querySelectorAll(".vim-mv").forEach((row) => row.onclick = () => window.open("https://groww.in/search?q=" + encodeURIComponent(row.getAttribute("data-sym")), "_blank"));
   }
@@ -608,7 +596,6 @@
       setInterval(ensurePanel, 3000);
       setInterval(setDot, 2000);
       setInterval(syncJournal, 120000);
-      setInterval(fetchMovers, 120000);
       setInterval(fetchWatchlist, 300000);
       setTimeout(refresh, 1500);
     }));

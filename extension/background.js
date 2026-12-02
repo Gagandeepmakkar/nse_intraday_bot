@@ -3,38 +3,6 @@
  * live candles and the bot's picks. */
 "use strict";
 
-async function fetchCandles(symbol) {
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}.NS?interval=1m&range=1d`;
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`Yahoo ${r.status}`);
-  const j = await r.json();
-  const res = j.chart && j.chart.result && j.chart.result[0];
-  if (!res || !res.timestamp) return [];
-  const ts = res.timestamp, q = res.indicators.quote[0];
-  const out = [];
-  for (let i = 0; i < ts.length; i++) {
-    if (q.close[i] == null) continue;
-    out.push({ t: ts[i], o: q.open[i], h: q.high[i], l: q.low[i], c: q.close[i], v: q.volume[i] || 0 });
-  }
-  return out;
-}
-
-async function fetchPicks() {
-  try {
-    const r = await fetch("http://127.0.0.1:8787/picks", { cache: "no-store" });
-    return r.ok ? await r.json() : null;
-  } catch (e) {
-    return null;
-  }
-}
-
-async function analyzeStock(symbol, side) {
-  const u = `http://127.0.0.1:8787/analyze?symbol=${encodeURIComponent(symbol)}&side=${encodeURIComponent(side || "")}`;
-  const r = await fetch(u, { cache: "no-store" });
-  if (!r.ok) throw new Error(`backend ${r.status}`);
-  return await r.json();
-}
-
 // Optional free Telegram push (content scripts can't call api.telegram.org due to CORS).
 async function sendTelegram(token, chat, text) {
   const u = `https://api.telegram.org/bot${token}/sendMessage`;
@@ -79,11 +47,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         catch (e) { sendResponse({ picks: [] }); }
         return;
       }
-      if (msg.__movers) {
-        try { const r = await fetch("http://127.0.0.1:8787/movers", { cache: "no-store" }); sendResponse(r.ok ? await r.json() : { picks: [] }); }
-        catch (e) { sendResponse({ picks: [], error: String(e && e.message || e) }); }
-        return;
-      }
       if (msg.__mybook) {
         try { const r = await fetch("http://127.0.0.1:8787/mybook", { cache: "no-store" }); sendResponse(r.ok ? await r.json() : { positions: [] }); }
         catch (e) { sendResponse({ positions: [], error: String(e && e.message || e) }); }
@@ -124,10 +87,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.__ntfy) { const ok = await sendNtfy(msg.topic, msg.title, msg.text); sendResponse({ ok }); return; }
       if (msg.__tgConnect) { const chat = await telegramChatId(msg.token); sendResponse({ ok: !!chat, chat }); return; }
       if (msg.__tg) { const res = await sendTelegram(msg.token, msg.chat, msg.text); sendResponse({ ok: !!(res && res.ok), desc: res && res.description }); return; }
-      if (msg.type === "candles") sendResponse({ ok: true, candles: await fetchCandles(msg.symbol) });
-      else if (msg.type === "picks") sendResponse({ ok: true, picks: await fetchPicks() });
-      else if (msg.type === "analyze") sendResponse({ ok: true, result: await analyzeStock(msg.symbol, msg.side) });
-      else sendResponse({ ok: false, error: "unknown message" });
+      sendResponse({ ok: false, error: "unknown message" });
     } catch (e) {
       sendResponse({ ok: false, error: String(e && e.message || e) });
     }
