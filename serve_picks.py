@@ -85,6 +85,8 @@ def mybook():
         long = side == "LONG"
         risk = abs(entry - stop) if (entry and stop) else 0
         R = round(((px - entry) / risk) if long else ((entry - px) / risk), 2) if risk else 0.0
+        pct = round(((px - entry) / entry * 100) if long else ((entry - px) / entry * 100), 2) if entry else 0.0
+        pnl_share = round((px - entry) if long else (entry - px), 2)   # P&L on 1 share
         shares = POS_CAPITAL / entry if entry else 0
         pnl = round(shares * ((px - entry) if long else (entry - px)))
         total += pnl
@@ -92,10 +94,11 @@ def mybook():
         to_t1 = round((t1 - px) / px * 100 if long else (px - t1) / px * 100, 1) if (px and t1) else None
         status = "near_target" if (to_t1 is not None and to_t1 <= 1.5) else \
                  "near_sl" if (to_sl is not None and to_sl <= 1.5) else "running"
-        out.append({**p, "price": round(px, 2), "R": R, "pnl": pnl,
+        out.append({**p, "price": round(px, 2), "R": R, "pct": pct, "pnl_share": pnl_share, "pnl": pnl,
                     "to_sl": to_sl, "to_t1": to_t1, "status": status})
     out.sort(key=lambda x: (x["to_t1"] if x["to_t1"] is not None else 99))
-    return {"positions": out, "total_pnl": round(total), "capital_each": POS_CAPITAL}
+    avg_pct = round(sum(p["pct"] for p in out) / len(out), 2) if out else 0.0
+    return {"positions": out, "total_pnl": round(total), "capital_each": POS_CAPITAL, "avg_pct": avg_pct}
 
 
 def movers_list():

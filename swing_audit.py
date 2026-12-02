@@ -167,6 +167,13 @@ def audit():
     return graded, closed, openp, pending
 
 
+def _pct(c):
+    """Actual % price move captured (= R × stop-distance ÷ entry) — the 1-share return,
+    comparable across a ₹10 and a ₹5000 stock."""
+    risk = abs(c["entry"] - c["stop"]) if (c.get("entry") and c.get("stop")) else 0
+    return (c["R"] * risk / c["entry"] * 100) if (risk and c.get("entry")) else 0.0
+
+
 def report():
     graded, closed, openp, pending = audit()
     out = [f"# 📒 Swing audit — {datetime.now(TZ):%d %b %Y}"]
@@ -188,6 +195,11 @@ def report():
             avg_act = sum(p[1] for p in pairs) / len(pairs)
             cal = f" · timing: expected ~{avg_exp:.1f}d, actual ~{avg_act:.1f}d"
         out.append(f"**Closed {len(closed)} · win {wr:.0f}% · total {tot:+.2f}R · exp {exp:+.2f}R/trade{cal}**")
+        pcts = [_pct(c) for c in closed]
+        wp = [p for p in pcts if p > 0]
+        lp = [p for p in pcts if p < 0]
+        out.append(f"**% view (1 share each): total {sum(pcts):+.1f}% · avg {sum(pcts)/len(pcts):+.1f}%/trade · "
+                   f"avg win {(sum(wp)/len(wp) if wp else 0):+.1f}% · avg loss {(sum(lp)/len(lp) if lp else 0):+.1f}%**")
     else:
         out.append("**No closed swing calls yet** (all still open).")
     out.append("")
@@ -197,7 +209,7 @@ def report():
         run += c["R"]
         eta = f", exp ~{c['eta']}d" if c.get("eta") else ""
         out.append(f"- {c['date']} {c['symbol']} {c['side']} @{c['entry']} → {c['result']} "
-                   f"{c['R']:+.2f}R in {c['days']}d{eta} (cum {run:+.2f}R)")
+                   f"{_pct(c):+.1f}% ({c['R']:+.2f}R) in {c['days']}d{eta}")
     for o in openp:
         out.append(f"- {o['date']} {o['symbol']} {o['side']} @{o['entry']} → OPEN "
                    f"({o['R']:+.2f}R unreal, {o['days']}d in)")

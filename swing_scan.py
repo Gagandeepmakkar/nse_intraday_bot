@@ -168,20 +168,29 @@ def _line(r):
     why = (f"trend {ev.get('trend','?')} · RS {rs:+.1f}% · RSI {ev.get('rsi','?')}" if rs is not None else "") \
         + (f" · deliv {deliv:.0f}%" if deliv is not None else "") + (f" · sector {sect}" if sect else "")
     trig = lv.get("trigger")
+    entry_px = trig or lv.get("entry")
     at = f"@₹{lv.get('entry')} at OPEN" if not trig else f"order ₹{trig} (pullback — lower priority)"
+    # Stop & targets are MATHEMATICALLY set by the analysis (ATR + real support/resistance),
+    # shown with their % distance from entry so a ₹10 and a ₹5000 stock read the same.
+    def pct(level):
+        return f" ({(level - entry_px) / entry_px * 100:+.1f}%)" if (entry_px and level) else ""
     eta = lv.get("eta_days")
     etastr = f" · ~{eta}d" if eta else ""
     sc = r.get("score", 0)
     conv = _conviction(r)
     cat = r.get("catalyst")
     catline = f"\n   📣 {cat['type']} ({cat['direction']}) — {cat['reason']} [Tier {cat['tier']}]" if cat else ""
-    sz = _size(r)
-    szs = f" · BUY {sz[0]} sh (₹{sz[1]:,} in · ₹{_risk_rs():,.0f} risk)" if sz \
-        else " · ⚠️ too pricey for your per-trade cap — skip"
+    if os.getenv("ONE_SHARE_MODE", "0") == "1":
+        szs = f" · BUY 1 share (₹{entry_px:,.0f})" if entry_px else ""
+    else:
+        sz = _size(r)
+        szs = f" · BUY {sz[0]} sh (₹{sz[1]:,} in · ₹{_risk_rs():,.0f} risk)" if sz \
+            else " · ⚠️ too pricey for your per-trade cap — skip"
     ev = lv.get("ev")
     evs = f" · R:R {lv.get('rr')} (best-shot {ev})" if ev is not None else f" · R:R {lv.get('rr')}"
-    return (f"{r['action']} {r['symbol']} {at} · SL ₹{lv.get('stop')} · T1 ₹{lv.get('target1')} · "
-            f"T2 ₹{lv.get('target2')}{evs}{etastr}{szs} · {conv} {sc}\n"
+    return (f"{r['action']} {r['symbol']} {at} · SL ₹{lv.get('stop')}{pct(lv.get('stop'))} · "
+            f"T1 ₹{lv.get('target1')}{pct(lv.get('target1'))} · T2 ₹{lv.get('target2')}{pct(lv.get('target2'))}"
+            f"{evs}{etastr}{szs} · {conv} {sc}\n"
             f"   why: {why}{catline}")
 
 

@@ -433,14 +433,14 @@
     const d = S.mybook || { positions: [] };
     const ps = d.positions || [];
     if (!ps.length) { el.innerHTML = '<div class="vim-je muted">No positions yet. On a stock with a swing call, tap <b>✓ I\'m in</b> to track it here. (server must be running)</div>'; return; }
-    const tcls = d.total_pnl > 0 ? "pos" : d.total_pnl < 0 ? "neg" : "muted";
-    const head = '<div class="vim-mb-tot">Total P&L <b class="' + tcls + '">' + (d.total_pnl > 0 ? "+" : "") + '₹' + d.total_pnl + '</b> <span class="muted">(₹' + (d.capital_each || 10000) + '/position)</span></div>';
+    const acls = d.avg_pct > 0 ? "pos" : d.avg_pct < 0 ? "neg" : "muted";
+    const head = '<div class="vim-mb-tot">Avg <b class="' + acls + '">' + (d.avg_pct > 0 ? "+" : "") + (d.avg_pct || 0) + '%</b> across ' + ps.length + ' <span class="muted">(1 share each)</span></div>';
     const rows = ps.map((p) => {
       const tag = p.status === "near_target" ? '<b class="pos">🎯 NEAR T1</b>' : p.status === "near_sl" ? '<b class="neg">⚠️ NEAR SL</b>' : '<span class="muted">running</span>';
-      const pcls = p.pnl > 0 ? "pos" : p.pnl < 0 ? "neg" : "muted";
+      const pcls = p.pct > 0 ? "pos" : p.pct < 0 ? "neg" : "muted";
       return '<div class="vim-sw" data-sym="' + p.symbol + '">'
         + '<div class="vim-sw-top"><b>' + (p.side === "LONG" ? "▲" : "▼") + ' ' + p.symbol + '</b> ' + tag
-        + ' <b class="' + pcls + '">' + (p.pnl > 0 ? "+" : "") + '₹' + p.pnl + ' (' + (p.R > 0 ? "+" : "") + p.R + 'R)</b></div>'
+        + ' <b class="' + pcls + '">' + (p.pct > 0 ? "+" : "") + p.pct + '% (₹' + p.pnl_share + '/sh)</b></div>'
         + '<div class="vim-sw-lv muted">now ₹' + p.price + ' · SL ₹' + p.stop + (p.to_sl != null ? ' (' + p.to_sl + '%)' : '') + ' · T1 ₹' + p.t1 + (p.to_t1 != null ? ' (' + p.to_t1 + '%)' : '')
         + ' <button class="vim-mini vim-out" data-sym="' + p.symbol + '" data-side="' + p.side + '" data-date="' + (p.date || '') + '">exit</button></div>'
         + '</div>';
