@@ -116,14 +116,18 @@ def _risk_rs():
 
 
 def _size(r):
-    """Shares to buy so a stop-out loses exactly _risk_rs(). Returns (qty, capital) or None."""
+    """Shares to buy = min(risk-based, capital-capped), so a stop-out loses ≈ _risk_rs()
+    AND the money deployed never exceeds MAX_CAPITAL_PER_TRADE. Returns (qty, capital) or
+    None (qty 0 — e.g. the stock is too pricey to fit even 1 share under the cap)."""
     lv = r.get("levels") or {}
     entry_px, stop = lv.get("trigger") or lv.get("entry"), lv.get("stop")
     if not entry_px or not stop or entry_px == stop:
         return None
     rps = abs(entry_px - stop)
-    qty = int(_risk_rs() / rps)
-    return (qty, qty * entry_px) if qty > 0 else None
+    risk_qty = _risk_rs() / rps                              # loses _risk_rs() at the stop
+    cap_qty = float(os.getenv("MAX_CAPITAL_PER_TRADE", "10000")) / entry_px  # ≤ per-trade cap
+    qty = int(min(risk_qty, cap_qty))                        # risk-bounded AND capital-bounded
+    return (qty, round(qty * entry_px)) if qty > 0 else None
 
 
 def _book():
@@ -172,7 +176,8 @@ def _line(r):
     cat = r.get("catalyst")
     catline = f"\n   📣 {cat['type']} ({cat['direction']}) — {cat['reason']} [Tier {cat['tier']}]" if cat else ""
     sz = _size(r)
-    szs = f" · BUY {sz[0]} sh (₹{_risk_rs():,.0f} risk)" if sz else ""
+    szs = f" · BUY {sz[0]} sh (₹{sz[1]:,} in · ₹{_risk_rs():,.0f} risk)" if sz \
+        else " · ⚠️ too pricey for your per-trade cap — skip"
     ev = lv.get("ev")
     evs = f" · R:R {lv.get('rr')} (best-shot {ev})" if ev is not None else f" · R:R {lv.get('rr')}"
     return (f"{r['action']} {r['symbol']} {at} · SL ₹{lv.get('stop')} · T1 ₹{lv.get('target1')} · "
