@@ -288,6 +288,12 @@ def score(symbol, catalyst=None, fast=False):
         rr = round(abs(t1 - entry) / risk, 2)
         if rr < 1.5:
             continue
+        # A conditional (pullback/breakout) trigger far from the current price essentially
+        # never fills — a "pullback" to a level 10% away is a crash, not a dip (e.g. CRAFTSMAN
+        # @12,300 with a 10,991 trigger). Reject triggers beyond SWING_MAX_TRIGGER_PCT% of price
+        # so unfillable calls drop out of the ticket entirely.
+        if trig is not None and abs(price - trig) / price * 100 > float(os.getenv("SWING_MAX_TRIGGER_PCT", "3.0")):
+            continue
         fill = 1.0 if typ == "momentum" else pb_fill
         ev = round(rr * fill, 2)
         cand = {"setup": typ, "entry": round(entry, 2), "trigger": (round(trig, 2) if trig else None),
