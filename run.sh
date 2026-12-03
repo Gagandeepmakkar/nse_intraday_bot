@@ -20,6 +20,7 @@ if ! python -c "import pandas" 2>/dev/null; then
 fi
 
 case "$1" in
+  login) exec python upstox_login.py ;;
   auto)  exec python scheduler.py ;;
   serve) exec python serve_picks.py ;;
   swing) exec python swing_scan.py "${@:2}" ;;
