@@ -30,6 +30,18 @@ def profile():
     return r.json().get("data", {}) if r.status_code == 200 else {"error": r.text[:200]}
 
 
+def available_funds():
+    """Live available equity cash (₹) — what can ACTUALLY be deployed right now. Everything
+    sizes off this real number, so the system never assumes money you don't have."""
+    r = requests.get(BASE + "/user/get-funds-and-margin", params={"segment": "SEC"},
+                     headers=_headers(), timeout=15)
+    d = r.json()
+    if r.status_code == 200 and d.get("status") == "success":
+        eq = (d.get("data") or {}).get("equity") or {}
+        return float(eq.get("available_margin", 0) or 0)
+    return 0.0
+
+
 def place_order(symbol, qty, side, order_type="MARKET", price=0.0, product="D", trigger_price=0.0):
     """Place ONE order. side='BUY'/'SELL'; product 'D'=delivery(CNC, for swings), 'I'=intraday;
     order_type 'MARKET'/'LIMIT'/'SL'/'SL-M'. price for LIMIT/SL, trigger_price for SL/SL-M.

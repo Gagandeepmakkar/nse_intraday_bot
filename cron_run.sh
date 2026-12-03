@@ -40,6 +40,12 @@ LOG="cron.log"
   if [ "$HM" -ge 912 ] && [ "$HM" -lt 930 ]; then
     python briefing.py --ntfy --email || echo "briefing.py exited non-zero"
   fi
+  # Autonomous auto-BUY (armed only by AUTO_TRADE=1). After the open, buys the day's momentum
+  # calls within the hard ₹cap + live funds, notifies on each, records them. Idempotent, so
+  # running every slot is safe. SELL stays manual (user gets stop/target alerts from swing_watch).
+  if [ "$HM" -ge 916 ] && [ "$HM" -le 1500 ]; then
+    python auto_trade.py || echo "auto_trade.py exited non-zero"
+  fi
   # Evening WATCHLIST (~18:00): tomorrow's candidates from today's catalysts + movers.
   if [ "$HM" -ge 1800 ] && [ "$HM" -lt 1830 ]; then
     python watchlist.py --evening --ntfy --email || echo "watchlist evening failed"
