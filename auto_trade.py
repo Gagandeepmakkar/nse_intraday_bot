@@ -6,7 +6,7 @@ Every one of these must pass or the trade is skipped — this is the safety net:
   • AUTO_TRADE=1                         • market hours only (09:15–15:00, no AMO)
   • today's plan only (swing_watch.json date == today)
   • only HIGH-conviction MOMENTUM calls  (status 'active', no pullback trigger)
-  • 1 share each
+  • sized by capital: up to (AUTO_TRADE_MAX_CAPITAL ÷ MAX_OPEN_SWINGS) per name
   • skip if price gapped >1% above the signal entry (R:R changed — don't chase)
   • cost ≤ remaining cap  AND  cost ≤ LIVE Upstox funds  (never spend money you don't have)
   • never exceed AUTO_TRADE_MAX_CAPITAL (₹) total, or MAX_OPEN_SWINGS positions
@@ -107,30 +107,35 @@ def main():
             print(f"  skip {sym}: no live price"); continue
         if entry and px > entry * 1.01:
             print(f"  skip {sym}: gapped (₹{px} > ₹{entry}×1.01)"); continue
-        cost = px  # 1 share
-        if cost > cap - spent:
-            print(f"  skip {sym}: ₹{cost:.0f} over remaining cap (₹{cap - spent:.0f})"); continue
-        if cost > funds:
-            print(f"  skip {sym}: ₹{cost:.0f} over live funds (₹{funds:.0f})"); continue
+        # Size by capital: aim for (cap ÷ max positions) per name to spread the book, but if the
+        # share price is above that per-name slice, still take 1 share as long as it fits the
+        # remaining wallet. Always bounded by remaining total cap AND live funds.
+        remaining = min(cap - spent, funds)
+        qty = int(min(cap / max_pos, remaining) / px)
+        if qty < 1 and px <= remaining:
+            qty = 1  # pricier than the per-name slice, but 1 share still fits the wallet
+        if qty < 1:
+            print(f"  skip {sym}: 1 share (₹{px:.0f}) > funds/cap left (₹{remaining:.0f})"); continue
+        cost = qty * px
         if dry:
             oid = "DRY-RUN"
-            print(f"  [DRY] would BUY 1 {sym} @ ~₹{px:.1f} · SL {s.get('stop')} · T1 {s.get('t1')}")
+            print(f"  [DRY] would BUY {qty} {sym} @ ~₹{px:.1f} = ₹{cost:.0f} · SL {s.get('stop')} · T1 {s.get('t1')}")
         else:
             try:
-                oid = broker.place_order(sym, 1, "BUY", order_type="MARKET", product="D")
+                oid = broker.place_order(sym, qty, "BUY", order_type="MARKET", product="D")
             except Exception as e:
                 print(f"  ✗ {sym} order FAILED: {str(e)[:160]}"); continue
         spent += cost; funds -= cost; bought += 1
         _add_position({"symbol": sym, "side": side, "entry": round(px, 2), "stop": s.get("stop"),
                        "t1": s.get("t1"), "t2": s.get("t2"), "setup": s.get("setup"),
-                       "date": today, "qty": 1, "order_id": oid, "auto": True})
+                       "date": today, "qty": qty, "order_id": oid, "auto": True})
         slp = (s["stop"] - px) / px * 100 if s.get("stop") else 0
         t1p = (s["t1"] - px) / px * 100 if s.get("t1") else 0
-        _notify(f"🟢 AUTO-BOUGHT {sym} @ ₹{px:.1f}",
-                f"BUY 1 {sym} @ ₹{px:.1f}\nSL ₹{s.get('stop')} ({slp:+.1f}%)\nT1 ₹{s.get('t1')} ({t1p:+.1f}%)\n"
+        _notify(f"🟢 AUTO-BOUGHT {qty} {sym} @ ₹{px:.1f}",
+                f"BUY {qty} {sym} @ ₹{px:.1f} = ₹{cost:.0f}\nSL ₹{s.get('stop')} ({slp:+.1f}%)\nT1 ₹{s.get('t1')} ({t1p:+.1f}%)\n"
                 f"spent ₹{spent:.0f}/{cap:.0f} · funds left ₹{funds:.0f}\n"
                 f"SELL MANUALLY at target/stop — you'll get an alert.")
-        print(f"  ✓ BOUGHT {sym} @ ₹{px:.1f} (order {oid})")
+        print(f"  ✓ BOUGHT {qty} {sym} @ ₹{px:.1f} = ₹{cost:.0f} (order {oid})")
 
     if bought == 0:
         print("auto_trade: nothing bought this run")

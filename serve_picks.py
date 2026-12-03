@@ -87,7 +87,7 @@ def mybook():
         R = round(((px - entry) / risk) if long else ((entry - px) / risk), 2) if risk else 0.0
         pct = round(((px - entry) / entry * 100) if long else ((entry - px) / entry * 100), 2) if entry else 0.0
         pnl_share = round((px - entry) if long else (entry - px), 2)   # P&L on 1 share
-        shares = POS_CAPITAL / entry if entry else 0
+        shares = p.get("qty") or (POS_CAPITAL / entry if entry else 0)  # real qty if known
         pnl = round(shares * ((px - entry) if long else (entry - px)))
         total += pnl
         to_sl = round((px - stop) / px * 100 if long else (stop - px) / px * 100, 1) if (px and stop) else None
