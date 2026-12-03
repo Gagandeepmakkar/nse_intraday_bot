@@ -16,6 +16,13 @@ LOG="cron.log"
     nohup python serve_picks.py >> serve.log 2>&1 &
     sleep 1
   fi
+  # Headless Upstox trading-token refresh — first slot at/after 08:45 each day (tokens die at
+  # 03:30, so one made after that lasts the whole session). Runs once/day via a date sentinel,
+  # so a late laptop wake still gets a token. Needs UPSTOX_MOBILE/PIN/TOTP_SECRET in .env.
+  TODAY="$(TZ=Asia/Kolkata date +%Y-%m-%d)"
+  if [ "$HM" -ge 845 ] && [ "$(cat .token_done 2>/dev/null)" != "$TODAY" ]; then
+    python upstox_autologin.py && echo "$TODAY" > .token_done || echo "upstox_autologin failed"
+  fi
   # Crypto is 24/7 — check BTC/ETH Donchian trend every slot; alert only on trend change.
   python crypto_monitor.py --ntfy --email || echo "crypto_monitor exited non-zero"
   # Pre-open WATCHLIST (morning, ~09:10): top hot stocks with pre-open gaps.

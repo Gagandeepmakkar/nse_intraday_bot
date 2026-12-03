@@ -6,3 +6,6 @@ pandas>=2.2.0
 numpy>=1.26.0
 requests>=2.31.0
 openai>=1.30.0
+pyotp
+upstox-totp
+pyotp
